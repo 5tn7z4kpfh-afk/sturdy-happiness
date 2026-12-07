@@ -1,0 +1,470 @@
+<?xml version='1.0' encoding='utf-8'?>
+<roblox version="4">
+  <Item class="DataModel" referent="RBX835933017cce4486">
+    <Properties>
+      <string name="Name">Game</string>
+    </Properties>
+    <Item class="Workspace" referent="RBXc09b5b0ee6f94867">
+      <Properties>
+        <string name="Name">Workspace</string>
+      </Properties>
+      <Item class="SpawnLocation" referent="RBXe50baf093f7e40fc">
+        <Properties>
+          <string name="Name">SpawnLocation</string>
+          <bool name="Anchored">true</bool>
+        </Properties>
+      </Item>
+    </Item>
+    <Item class="ReplicatedStorage" referent="RBX9f98f6444160421a">
+      <Properties>
+        <string name="Name">ReplicatedStorage</string>
+      </Properties>
+    </Item>
+    <Item class="ServerScriptService" referent="RBX62a928d53b614490">
+      <Properties>
+        <string name="Name">ServerScriptService</string>
+      </Properties>
+      <Item class="Script" referent="RBX198ca2a7b7954bca">
+        <Properties>
+          <string name="Name">BrainrotsServer</string>
+          <bool name="Disabled">false</bool>
+          <ProtectedString name="Source">-- Brainrots Simulator - servidor
+-- Coloque este Script em ServerScriptService.
+-- Cria as 10 esteiras, a esteira ADM, rebirths, áreas de chefão e coleta.
+-- IMPORTANTE: configure ADMIN_GAMEPASS_ID com o ID real do seu Game Pass.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local MarketplaceService = game:GetService("MarketplaceService")
+local RunService = game:GetService("RunService")
+
+local ADMIN_GAMEPASS_ID = 0 -- TROQUE pelo ID do Game Pass de 500 Robux
+local ADMIN_SPEED_PER_SECOND = 10000
+local REBIRTH_COST = 100000 -- custo em Speed para fazer 1 rebirth
+local BOSS_CHASE_SPEED = 22
+local BOSS_ESCAPE_DISTANCE = 110
+
+local event = ReplicatedStorage:FindFirstChild("BrainrotUIEvent") or Instance.new("RemoteEvent")
+event.Name = "BrainrotUIEvent"
+event.Parent = ReplicatedStorage
+
+local world = workspace:FindFirstChild("BrainrotsWorld") or Instance.new("Folder")
+world.Name = "BrainrotsWorld"
+world.Parent = workspace
+
+local function makePart(name, size, position, color, material)
+    local p = Instance.new("Part")
+    p.Name = name
+    p.Size = size
+    p.Position = position
+    p.Anchored = true
+    p.Color = color
+    p.Material = material or Enum.Material.SmoothPlastic
+    p.TopSurface = Enum.SurfaceType.Smooth
+    p.BottomSurface = Enum.SurfaceType.Smooth
+    p.Parent = world
+    return p
+end
+
+-- Plataforma principal e zona segura.
+makePart("Chao", Vector3.new(260, 2, 100), Vector3.new(0, -1, 0), Color3.fromRGB(75, 145, 75), Enum.Material.Grass)
+local safe = makePart("ZonaSegura", Vector3.new(28, 1, 28), Vector3.new(0, 1, 0), Color3.fromRGB(70, 190, 255), Enum.Material.Neon)
+safe.Transparency = 0.35
+safe.CanCollide = false
+
+local lanes = {}
+for i = 1, 10 do
+    local x = -108 + (i - 1) * 24
+    local belt = makePart("Esteira_" .. i, Vector3.new(18, 1, 12), Vector3.new(x, 1, 0), Color3.fromRGB(55, 55 + i * 12, 180), Enum.Material.Metal)
+    belt:SetAttribute("LaneNumber", i)
+    local label = Instance.new("BillboardGui")
+    label.Size = UDim2.fromOffset(180, 48)
+    label.StudsOffset = Vector3.new(0, 4, 0)
+    label.AlwaysOnTop = true
+    label.Parent = belt
+    local txt = Instance.new("TextLabel")
+    txt.Size = UDim2.fromScale(1, 1)
+    txt.BackgroundTransparency = 1
+    txt.TextScaled = true
+    txt.Font = Enum.Font.GothamBold
+    txt.TextColor3 = Color3.new(1,1,1)
+    txt.TextStrokeTransparency = 0
+    txt.Text = "ESTEIRA " .. i
+    txt.Parent = label
+    lanes[i] = belt
+end
+
+local adminBelt = makePart("Esteira_ADM", Vector3.new(20, 1, 14), Vector3.new(0, 1, 24), Color3.fromRGB(255, 190, 20), Enum.Material.Neon)
+local adminLabel = Instance.new("BillboardGui")
+adminLabel.Size = UDim2.fromOffset(220, 55)
+adminLabel.StudsOffset = Vector3.new(0, 4, 0)
+adminLabel.AlwaysOnTop = true
+adminLabel.Parent = adminBelt
+local adminText = Instance.new("TextLabel")
+adminText.Size = UDim2.fromScale(1,1)
+adminText.BackgroundTransparency = 1
+adminText.Text = "ESTEIRA ADM - 500 ROBUX"
+adminText.TextScaled = true
+adminText.Font = Enum.Font.GothamBlack
+adminText.TextColor3 = Color3.new(1,1,1)
+adminText.Parent = adminLabel
+
+local rebirthPad = makePart("Rebirth", Vector3.new(12, 1, 12), Vector3.new(0, 1, -24), Color3.fromRGB(170, 60, 255), Enum.Material.Neon)
+local prompt = Instance.new("ProximityPrompt")
+prompt.ActionText = "Fazer Rebirth"
+prompt.ObjectText = "Rebirth (100.000 Speed)"
+prompt.HoldDuration = 1
+prompt.Parent = rebirthPad
+
+local function addBillboard(part, text)
+    local gui = Instance.new("BillboardGui")
+    gui.Size = UDim2.fromOffset(210, 50)
+    gui.StudsOffset = Vector3.new(0, 4, 0)
+    gui.AlwaysOnTop = true
+    gui.Parent = part
+    local t = Instance.new("TextLabel")
+    t.Size = UDim2.fromScale(1,1)
+    t.BackgroundTransparency = 1
+    t.Text = text
+    t.TextScaled = true
+    t.Font = Enum.Font.GothamBold
+    t.TextColor3 = Color3.new(1,1,1)
+    t.TextStrokeTransparency = 0
+    t.Parent = gui
+end
+
+local function ownsAdmin(player)
+    if ADMIN_GAMEPASS_ID &lt;= 0 then return false end
+    local ok, owns = pcall(MarketplaceService.UserOwnsGamePassAsync, MarketplaceService, player.UserId, ADMIN_GAMEPASS_ID)
+    return ok and owns
+end
+
+local function getStats(player)
+    local stats = player:FindFirstChild("leaderstats")
+    if not stats then return end
+    return stats:FindFirstChild("Speed"), stats:FindFirstChild("Rebirths")
+end
+
+local function updateLaneVisuals(player)
+    local _, rebirths = getStats(player)
+    if not rebirths then return end
+    -- O desbloqueio é individual e validado no servidor. A placa mostra a exigência global.
+end
+
+Players.PlayerAdded:Connect(function(player)
+    local leaderstats = Instance.new("Folder")
+    leaderstats.Name = "leaderstats"
+    leaderstats.Parent = player
+
+    local speed = Instance.new("NumberValue")
+    speed.Name = "Speed"
+    speed.Value = 0
+    speed.Parent = leaderstats
+
+    local rebirths = Instance.new("IntValue")
+    rebirths.Name = "Rebirths"
+    rebirths.Value = 0
+    rebirths.Parent = leaderstats
+
+    player:SetAttribute("HasAdminBelt", ownsAdmin(player))
+    player:SetAttribute("CarryingBrainrot", false)
+end)
+
+prompt.Triggered:Connect(function(player)
+    local speed, rebirths = getStats(player)
+    if speed and rebirths and speed.Value &gt;= REBIRTH_COST then
+        speed.Value = 0
+        rebirths.Value += 1
+        event:FireClient(player, "Rebirth", rebirths.Value)
+    else
+        event:FireClient(player, "Message", "Você precisa de 100.000 Speed para o Rebirth!")
+    end
+end)
+
+-- Esteiras: a primeira é livre; esteira N exige N rebirths.
+local production = {1, 3, 7, 15, 30, 60, 120, 250, 500, 1000}
+task.spawn(function()
+    while true do
+        task.wait(1)
+        for _, player in ipairs(Players:GetPlayers()) do
+            local speed, rebirths = getStats(player)
+            if speed and rebirths and not player:GetAttribute("CarryingBrainrot") then
+                local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+                if root then
+                    for i, belt in ipairs(lanes) do
+                        local required = i == 1 and 0 or i
+                        local pos = belt.Position
+                        local onBelt = math.abs(root.Position.X - pos.X) &lt;= 9 and math.abs(root.Position.Z - pos.Z) &lt;= 6 and math.abs(root.Position.Y - pos.Y) &lt;= 8
+                        if onBelt and rebirths.Value &gt;= required then
+                            speed.Value += production[i]
+                        end
+                    end
+                    if player:GetAttribute("HasAdminBelt") then
+                        local pos = adminBelt.Position
+                        local onAdmin = math.abs(root.Position.X - pos.X) &lt;= 10 and math.abs(root.Position.Z - pos.Z) &lt;= 7 and math.abs(root.Position.Y - pos.Y) &lt;= 8
+                        if onAdmin then speed.Value += ADMIN_SPEED_PER_SECOND end
+                    end
+                end
+            end
+        end
+    end
+end)
+
+-- Portão visual de cada esteira: informa o requisito e impede uso sem rebirth.
+for i, belt in ipairs(lanes) do
+    local required = i == 1 and 0 or i
+    local gate = Instance.new("Part")
+    gate.Name = "RequisitoEsteira_" .. i
+    gate.Size = Vector3.new(18, 8, 1)
+    gate.Position = belt.Position + Vector3.new(0, 4, -6)
+    gate.Anchored = true
+    gate.Transparency = 0.55
+    gate.Color = Color3.fromRGB(255, 60, 60)
+    gate.Parent = world
+    addBillboard(gate, required == 0 and "LIVRE" or (required .. " REBIRTHS"))
+    gate.Touched:Connect(function(hit)
+        local character = hit.Parent
+        local player = character and Players:GetPlayerFromCharacter(character)
+        if player then
+            local _, rebirths = getStats(player)
+            if rebirths and rebirths.Value &gt;= required then
+                gate.CanCollide = false
+                gate.Transparency = 1
+            else
+                event:FireClient(player, "Message", "Esta esteira precisa de " .. required .. " rebirths!")
+            end
+        end
+    end)
+end
+
+-- Esteira ADM: compra de Game Pass (preço configurado no painel do Roblox).
+local adminPrompt = Instance.new("ProximityPrompt")
+adminPrompt.ActionText = "Comprar Game Pass"
+adminPrompt.ObjectText = "Esteira ADM - 500 Robux"
+adminPrompt.HoldDuration = 0.5
+adminPrompt.Parent = adminBelt
+adminPrompt.Triggered:Connect(function(player)
+    if player:GetAttribute("HasAdminBelt") then
+        event:FireClient(player, "Message", "Você já tem a Esteira ADM!")
+    elseif ADMIN_GAMEPASS_ID &gt; 0 then
+        MarketplaceService:PromptGamePassPurchase(player, ADMIN_GAMEPASS_ID)
+    else
+        event:FireClient(player, "Message", "Configure o ID do Game Pass no script!")
+    end
+end)
+
+MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player, passId, purchased)
+    if passId == ADMIN_GAMEPASS_ID and purchased then
+        player:SetAttribute("HasAdminBelt", true)
+        event:FireClient(player, "Message", "Esteira ADM desbloqueada!")
+    end
+end)
+
+-- Áreas de chefão: chefão cúbico dormindo + Brainrot coletável.
+local bossData = {
+    {name="Chefão da Floresta", x=-90, color=Color3.fromRGB(80,180,70), brainrot="Brainrot Folhudo"},
+    {name="Chefão de Gelo", x=-45, color=Color3.fromRGB(80,200,255), brainrot="Brainrot Gelado"},
+    {name="Chefão de Lava", x=0, color=Color3.fromRGB(255,90,30), brainrot="Brainrot de Lava"},
+    {name="Chefão Cósmico", x=45, color=Color3.fromRGB(160,80,255), brainrot="Brainrot Cósmico"},
+    {name="Chefão Dourado", x=90, color=Color3.fromRGB(255,210,40), brainrot="Brainrot Dourado"},
+}
+local bossBusy = {}
+
+for index, data in ipairs(bossData) do
+    local zone = makePart("AreaBoss_" .. index, Vector3.new(28, 1, 26), Vector3.new(data.x, 1, 42), Color3.fromRGB(65,65,65), Enum.Material.Slate)
+    addBillboard(zone, "ÁREA: " .. data.name)
+    local boss = Instance.new("Part")
+    boss.Name = data.name
+    boss.Size = Vector3.new(8, 9, 6)
+    boss.Position = Vector3.new(data.x, 6, 48)
+    boss.Anchored = true
+    boss.Color = data.color
+    boss.Material = Enum.Material.Neon
+    boss.Parent = world
+    addBillboard(boss, data.name .. " - DORMINDO Zzz")
+    local pickup = Instance.new("Part")
+    pickup.Name = data.brainrot
+    pickup.Shape = Enum.PartType.Ball
+    pickup.Size = Vector3.new(3,3,3)
+    pickup.Position = Vector3.new(data.x, 3, 40)
+    pickup.Anchored = true
+    pickup.CanCollide = false
+    pickup.Material = Enum.Material.Neon
+    pickup.Color = data.color
+    pickup.Parent = world
+    addBillboard(pickup, "PEGAR: " .. data.brainrot)
+
+    pickup.Touched:Connect(function(hit)
+        local player = Players:GetPlayerFromCharacter(hit.Parent)
+        if not player or bossBusy[player] or player:GetAttribute("CarryingBrainrot") then return end
+        bossBusy[player] = true
+        player:SetAttribute("CarryingBrainrot", true)
+        pickup.Transparency = 1
+        pickup.CanTouch = false
+        event:FireClient(player, "BossChase", data.name, data.brainrot)
+
+        task.spawn(function()
+            local start = boss.Position
+            local active = true
+            local last = os.clock()
+            local connection
+            connection = RunService.Heartbeat:Connect(function(dt)
+                if not active then return end
+                local character = player.Character
+                local root = character and character:FindFirstChild("HumanoidRootPart")
+                if not root then active = false return end
+                local target = Vector3.new(root.Position.X, boss.Position.Y, root.Position.Z)
+                local offset = target - boss.Position
+                if offset.Magnitude &gt; 1 then
+                    boss.CFrame = CFrame.lookAt(boss.Position + offset.Unit * math.min(BOSS_CHASE_SPEED * dt, offset.Magnitude), target)
+                end
+                if (root.Position - start).Magnitude &gt;= BOSS_ESCAPE_DISTANCE then
+                    active = false
+                    player:SetAttribute("CarryingBrainrot", false)
+                    event:FireClient(player, "Escaped", data.brainrot)
+                elseif (root.Position - boss.Position).Magnitude &lt; 5 then
+                    active = false
+                    local humanoid = character:FindFirstChildOfClass("Humanoid")
+                    if humanoid then humanoid.Health = 0 end
+                    player:SetAttribute("CarryingBrainrot", false)
+                    event:FireClient(player, "Caught", data.name)
+                end
+            end)
+            while active do task.wait(0.1) end
+            if connection then connection:Disconnect() end
+            boss.CFrame = CFrame.new(start)
+            bossBusy[player] = nil
+            task.wait(8)
+            pickup.Transparency = 0
+            pickup.CanTouch = true
+        end)
+    end)
+end
+</ProtectedString>
+        </Properties>
+      </Item>
+    </Item>
+    <Item class="StarterPlayer" referent="RBXe149dc1357b848b5">
+      <Properties>
+        <string name="Name">StarterPlayer</string>
+      </Properties>
+      <Item class="StarterPlayerScripts" referent="RBXc3c4dead92644872">
+        <Properties>
+          <string name="Name">StarterPlayerScripts</string>
+        </Properties>
+        <Item class="LocalScript" referent="RBX9c7ee73d2e374772">
+          <Properties>
+            <string name="Name">BrainrotsUI</string>
+            <bool name="Disabled">false</bool>
+            <ProtectedString name="Source">-- Brainrots Simulator - interface do jogador
+-- Coloque este LocalScript em StarterPlayer &gt; StarterPlayerScripts.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+local event = ReplicatedStorage:WaitForChild("BrainrotUIEvent")
+local playerGui = player:WaitForChild("PlayerGui")
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "BrainrotsHUD"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.Parent = playerGui
+
+local panel = Instance.new("Frame")
+panel.Size = UDim2.fromOffset(280, 112)
+panel.Position = UDim2.new(0, 18, 0, 18)
+panel.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
+panel.BackgroundTransparency = 0.12
+panel.Parent = gui
+Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 14)
+
+local function makeLabel(parent, text, size, position, color)
+    local label = Instance.new("TextLabel")
+    label.BackgroundTransparency = 1
+    label.Size = size
+    label.Position = position
+    label.Text = text
+    label.TextColor3 = color or Color3.new(1,1,1)
+    label.TextScaled = true
+    label.Font = Enum.Font.GothamBold
+    label.Parent = parent
+    return label
+end
+
+makeLabel(panel, "🧠 BRAINROTS SIMULATOR", UDim2.new(1,-16,0,30), UDim2.fromOffset(8,5), Color3.fromRGB(255,220,70))
+local speedLabel = makeLabel(panel, "Speed: 0", UDim2.new(1,-20,0,28), UDim2.fromOffset(10,40))
+local rebirthLabel = makeLabel(panel, "Rebirths: 0", UDim2.new(1,-20,0,25), UDim2.fromOffset(10,72))
+
+local message = makeLabel(gui, "", UDim2.new(0.8,0,0,55), UDim2.new(0.1,0,0.72,0), Color3.fromRGB(255,230,90))
+message.TextStrokeTransparency = 0
+message.Visible = false
+
+local warning = makeLabel(gui, "FUJA DO CHEFÃO!", UDim2.new(0.94,0,0,110), UDim2.new(0.03,0,0.35,0), Color3.fromRGB(255,40,40))
+warning.Font = Enum.Font.GothamBlack
+warning.TextStrokeTransparency = 0
+warning.Visible = false
+
+local chasing = false
+local function refreshStats()
+    local stats = player:FindFirstChild("leaderstats")
+    if not stats then return end
+    local speed = stats:FindFirstChild("Speed")
+    local rebirths = stats:FindFirstChild("Rebirths")
+    if speed then speedLabel.Text = "Speed: " .. math.floor(speed.Value) end
+    if rebirths then rebirthLabel.Text = "Rebirths: " .. rebirths.Value end
+end
+
+task.spawn(function()
+    local stats = player:WaitForChild("leaderstats")
+    stats:WaitForChild("Speed").Changed:Connect(refreshStats)
+    stats:WaitForChild("Rebirths").Changed:Connect(refreshStats)
+    refreshStats()
+end)
+
+local function showMessage(text)
+    message.Text = text
+    message.Visible = true
+    task.delay(2.5, function()
+        if message.Text == text then message.Visible = false end
+    end)
+end
+
+event.OnClientEvent:Connect(function(action, a, b)
+    if action == "Message" then
+        showMessage(a)
+    elseif action == "Rebirth" then
+        showMessage("REBRITH REALIZADO! Total: " .. tostring(a))
+    elseif action == "BossChase" then
+        chasing = true
+        panel.Visible = false
+        message.Visible = false
+        warning.Visible = true
+        warning.Text = "FUJA DO CHEFÃO!"
+        task.delay(1, function()
+            warning.Visible = false
+        end)
+    elseif action == "Escaped" then
+        chasing = false
+        panel.Visible = true
+        showMessage("Você escapou com " .. tostring(a) .. "!")
+    elseif action == "Caught" then
+        chasing = false
+        panel.Visible = true
+        showMessage("O chefão te pegou! Tente novamente.")
+    end
+end)
+
+player.CharacterAdded:Connect(function()
+    task.wait(1)
+    if not chasing then panel.Visible = true end
+end)
+</ProtectedString>
+          </Properties>
+        </Item>
+      </Item>
+    </Item>
+  </Item>
+</roblox>
